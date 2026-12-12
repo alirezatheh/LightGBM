@@ -1209,6 +1209,103 @@ def test_early_stopping_min_delta_via_global_params(early_stopping_min_delta):
         assert gbm.best_iteration == 1
 
 
+@pytest.mark.parametrize(
+    ("min_delta", "error_msg"),
+    [
+        (-0.1, "Early stopping min_delta must be non-negative."),
+        ([-0.1], "Values for early stopping min_delta must be non-negative."),
+        ([0.1, -0.01], "Values for early stopping min_delta must be non-negative."),
+        ([0.1, 0.2, 0.3], "Must provide a single value for min_delta or as many as metrics."),
+    ],
+)
+def test_early_stopping_min_delta_invalid_values(min_delta, error_msg):
+    X, y = make_synthetic_regression()
+    X_train, X_valid, y_train, y_valid = train_test_split(X, y, test_size=0.1, random_state=42)
+    train_ds = lgb.Dataset(X_train, y_train)
+    valid_ds = lgb.Dataset(X_valid, y_valid, reference=train_ds)
+    params = {
+        "objective": "regression",
+        "metric": ["l1", "l2"],
+        "num_leaves": 2,
+        "verbose": -1,
+    }
+    with pytest.raises(ValueError, match=error_msg):
+        lgb.train(
+            params,
+            train_ds,
+            num_boost_round=5,
+            valid_sets=[valid_ds],
+            callbacks=[lgb.early_stopping(stopping_rounds=2, verbose=False, min_delta=min_delta)],
+        )
+
+
+@pytest.mark.parametrize("verbose", [True, False])
+@pytest.mark.parametrize(
+    ("min_delta", "first_metric_only", "expected_best_iteration", "expected_log"),
+    [
+        ([], False, 5, "Disabling min_delta for early stopping."),
+        ([10.0], False, 1, "Using 10.0 as min_delta for all metrics."),
+        ([0.0, 10.0], True, 5, "Using only 0.0 as early stopping min_delta."),
+        ([10.0, 0.0], True, 1, "Using only 10.0 as early stopping min_delta."),
+        (10.0, False, 1, "Using 10.0 as min_delta for all metrics."),
+    ],
+)
+def test_early_stopping_min_delta_list_and_logging(
+    *,
+    capsys,
+    verbose,
+    min_delta,
+    first_metric_only,
+    expected_best_iteration,
+    expected_log,
+):
+    X, y = make_synthetic_regression()
+    X_train, X_valid, y_train, y_valid = train_test_split(X, y, test_size=0.1, random_state=42)
+    train_ds = lgb.Dataset(X_train, y_train)
+    valid_ds = lgb.Dataset(X_valid, y_valid, reference=train_ds)
+
+    step_a = 0
+    step_b = 0
+
+    def metric_a(preds, eval_data):
+        nonlocal step_a
+        step_a += 1
+        return ("metric_a", 10.0 - step_a, False)
+
+    def metric_b(preds, eval_data):
+        nonlocal step_b
+        step_b += 1
+        return ("metric_b", 10.0 - step_b, False)
+
+    params = {
+        "objective": "regression",
+        "metric": "None",
+        "num_leaves": 2,
+        "verbose": -1,
+    }
+    bst = lgb.train(
+        params,
+        train_ds,
+        num_boost_round=5,
+        valid_sets=[valid_ds],
+        feval=[metric_a, metric_b],
+        callbacks=[
+            lgb.early_stopping(
+                stopping_rounds=2,
+                first_metric_only=first_metric_only,
+                verbose=verbose,
+                min_delta=min_delta,
+            )
+        ],
+    )
+    stdout = capsys.readouterr().out
+    assert bst.best_iteration == expected_best_iteration
+    if verbose:
+        assert expected_log in stdout
+    else:
+        assert stdout == ""
+
+
 def test_early_stopping_can_be_triggered_via_custom_callback():
     X, y = make_synthetic_regression()
 
