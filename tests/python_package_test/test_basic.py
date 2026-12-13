@@ -1513,3 +1513,20 @@ def test_eval_result_with_std_dev_works():
 
     # reports as a cv() tuple
     assert eval_result.is_cv_result() is True
+
+
+def test_predict_with_list(rng):
+    X = rng.uniform(size=(60, 4))
+    y = rng.uniform(size=60)
+    bst = lgb.train(
+        params={"objective": "regression", "num_leaves": 4, "verbose": -1},
+        train_set=lgb.Dataset(X, label=y),
+        num_boost_round=2,
+    )
+
+    preds_array = bst.predict(X[:10])
+    preds_list = bst.predict(X[:10].tolist())
+    np.testing.assert_allclose(preds_list, preds_array)
+
+    with pytest.raises(ValueError, match="Cannot convert data list to numpy array."):
+        bst.predict([[1.0, 2.0, 3.0, 4.0], [1.0, 2.0]])

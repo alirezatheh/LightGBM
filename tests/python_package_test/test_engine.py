@@ -2353,6 +2353,37 @@ def test_init_with_subset(tmp_path, rng):
     assert subset_data_4.get_data() == lgb_train_data
 
 
+@pytest.mark.parametrize("as_str", [True, False])
+@pytest.mark.parametrize("objective", ["binary", "multiclass"])
+def test_init_with_subset_from_text_file(tmp_path, rng, as_str, objective):
+    n_rows = 60
+    X = rng.uniform(size=(n_rows, 3))
+    if objective == "binary":
+        y = rng.integers(0, 2, size=n_rows)
+        params = {"objective": "binary", "num_leaves": 4, "min_data_in_leaf": 2, "verbose": -1}
+    else:
+        y = rng.integers(0, 3, size=n_rows)
+        params = {"objective": "multiclass", "num_class": 3, "num_leaves": 4, "min_data_in_leaf": 2, "verbose": -1}
+
+    csv_path = tmp_path / "train.csv"
+    np.savetxt(csv_path, np.column_stack([y, X]), delimiter=",")
+    data_ref = str(csv_path) if as_str else csv_path
+
+    subset_index_1 = rng.choice(a=np.arange(n_rows), size=35, replace=False)
+    subset_index_2 = rng.choice(a=np.arange(n_rows), size=25, replace=False)
+
+    lgb_train = lgb.Dataset(data_ref, free_raw_data=False)
+    subset_1 = lgb_train.subset(subset_index_1)
+    subset_2 = lgb_train.subset(subset_index_2)
+
+    init_gbm = lgb.train(params=params, train_set=subset_1, num_boost_round=2, keep_training_booster=True)
+    continued_gbm = lgb.train(params=params, train_set=subset_2, num_boost_round=2, init_model=init_gbm)
+
+    assert continued_gbm.current_iteration() == 4
+    expected_init_score = init_gbm.predict(X[np.sort(subset_index_2)], raw_score=True)
+    np.testing.assert_allclose(subset_2.get_init_score(), expected_init_score)
+
+
 def test_training_on_constructed_subset_without_params(rng):
     X = rng.uniform(size=(100, 10))
     y = rng.uniform(size=(100,))
